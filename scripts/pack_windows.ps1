@@ -25,10 +25,9 @@ function Get-PubspecVersion {
   $line = Get-Content (Join-Path $Root 'pubspec.yaml') |
     Where-Object { $_ -match '^\s*version\s*:' } |
     Select-Object -First 1
-  if (-not $line) { return '0.1.0' }
-  $raw = ($line -split ':', 2)[1].Trim()
-  # strip build number: 0.1.0+1 -> 0.1.0
-  return ($raw -split '\+', 2)[0].Trim()
+  if (-not $line) { return '0.1.0+0' }
+  # 保留小编号：0.2.0+3 -> 产物名 AIReelStudio-0.2.0+3-...
+  return ($line -split ':', 2)[1].Trim()
 }
 
 function Find-InnoSetupCompiler {
