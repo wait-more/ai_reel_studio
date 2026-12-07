@@ -311,7 +311,7 @@ class PipelineStore {
     return path;
   }
 
-  /// 参考图：落在剧本/集目录下（跨 Job 可复用）。
+  /// 参考图：落在剧本/集目录下「参考库」（或旧「参考图」），跨 Job 可复用。
   Future<String> ensureRefsDirForJob(PipelineJob job) async {
     final dest = refsDirForJob(job);
     final base = resolveScriptRoot(job.chapterPath);
@@ -332,7 +332,12 @@ class PipelineStore {
 
   String refsDirForJob(PipelineJob job) {
     final base = resolveScriptRoot(job.chapterPath);
-    return p.join(base, '参考图');
+    // 优先沿用剧集已有「参考库」；否则退回旧约定「参考图」。
+    final library = p.join(base, '参考库');
+    if (Directory(library).existsSync()) return library;
+    final legacy = p.join(base, '参考图');
+    if (Directory(legacy).existsSync()) return legacy;
+    return library;
   }
 
   /// 兼容旧调用名：现为 Job 临时成片目录。

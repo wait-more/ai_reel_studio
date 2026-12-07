@@ -100,6 +100,7 @@ class PipelineAssets {
     'prop': 'prop',
     'refs': '',
     '参考图': '',
+    '参考库': '',
     '成片': '',
     '分镜素材': '',
   };
