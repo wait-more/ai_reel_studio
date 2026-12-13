@@ -111,11 +111,12 @@ POST /pipeline/create_job
    - `GET /pipeline/assets/refs?q=...&kind=character|scene|prop`  
    - 或 `POST /pipeline/resolve_refs` `{ "refs":[...], "minScore":40 }`  
    - 并人工核对季度/全局分层，避免漏目录。  
-4. 组装  
-   `refs[{id,kind,title,prompt,dependsOn,outputPath?,status?}]`、  
-   `shots[{id,title,prompt,refIds}]`。  
-   - 命中：写绝对 `outputPath`，`status:"ready"`。  
-   - 未命中：`pending`、不写 `outputPath`；生成后须落入正确参考库路径、规范命名，并**同步参考提示词文档**（§7）。  
+4. 组装 `graph`（**Job 契约**，与当前绑了哪个 Comfy 模板无关）：  
+   - `refs[]`：`id` `kind` `title` `prompt` `dependsOn`；可复用时加绝对 `outputPath` + `status:"ready"`，否则 `pending`、不写 `outputPath`。  
+   - `shots[]`：`id` `title` `prompt` `refIds`；可选 `duration`。  
+   - 生成后参考须落入正确参考库路径、规范命名，并**同步参考提示词文档**（§7）。  
+   - **Comfy 模板参数不在上述键里。** 服务端按 `config.templates` 绑定跑模板，并把 `prompt` / 参考图路径 / `duration` 启发式灌进该模板未占用的暴露口。  
+   - 要按暴露口精确填：`GET /pipeline/templates` → 绑定 id → `GET /pipeline/templates/<id>` → 只用当次 `fields[].id` 写可选 `inputs`（或单次 `POST /pipeline/run_template` 的 `values`/`files`）。禁止臆造 fieldId、禁止复用其它模板/旧对话的 id。  
 5. 提交：
 
 ```http
@@ -220,6 +221,33 @@ POST /pipeline/revise_scene
 |------|------|------|
 | GET | `/health` | `ok` / `hostId` / `hostName` / `baseUrl` / `port` |
 | GET | `/pipeline/config` | 只读；配音看 `channels.voice`（见 §8），其余由 Studio 面板维护 |
+
+### 11.1b 模板 schema 与单次出片
+
+规则：字段名只来自当次 `GET /pipeline/templates/:id` 的 `fields[].id`；禁止臆造或复用其它模板的 id。
+
+| 方法 | 路径 | 要点 |
+|------|------|------|
+| GET | `/pipeline/templates` | `bindings`（角色→templateId）+ `templates[]` |
+| GET | `/pipeline/templates/:id` | `nodes[]`、`fields[]`（id/label/widget/choices） |
+| POST | `/pipeline/run_template` | 按 `field.id` 填 `values`/`files` 出片 |
+
+```json
+{
+  "templateId": "<id>",
+  "destDir": "<绝对目录>",
+  "preferredName": "out",
+  "values": { "<fieldId>": "<标量>" },
+  "files": { "<fieldId>": "<本地绝对路径>" },
+  "enabledByNode": { "<nodeId>": true },
+  "prompt": "<可选启发式>",
+  "imagePaths": ["<可选启发式>"],
+  "audioPaths": ["<可选启发式>"],
+  "duration": 5.0
+}
+```
+
+成功：`{ "ok": true, "outputPath": "..." }`。语音仍用 `channels.voice`。
 
 ### 11.2 Job 列表与快照
 

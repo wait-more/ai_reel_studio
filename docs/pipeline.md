@@ -46,16 +46,23 @@
 | GET | `/pipeline/jobs` | 列表 |
 | GET | `/pipeline/jobs/:id` | 快照（job+graph） |
 | GET | `/pipeline/assets/refs?q=&kind=&limit=` | 扫描可复用参考图 |
+| GET | `/pipeline/templates` | 模板列表 + 流水线角色绑定 |
+| GET | `/pipeline/templates/:id` | 单模板暴露 schema（nodes/fields） |
 | POST | `/pipeline/resolve_refs` | 按 id/title/kind 匹配已有图 |
 | POST | `/pipeline/parse_intent` | 辅助解析章节/场景 |
 | POST | `/pipeline/create_job` | 建 Job |
 | POST | `/pipeline/submit_graph` | authoring 完成；默认 `reuseExisting:true` 自动挂接 |
 | POST | `/pipeline/run_job` | 开始/继续 |
+| POST | `/pipeline/run_template` | 按 templateId + field.id 单次出片 |
 | POST | `/pipeline/submit_review_batch` | 自检结果 |
 | POST | `/pipeline/revise_scene` | 局部返修 |
 | POST | `/pipeline/cancel_job` | 取消（仅未终态） |
 | POST | `/pipeline/delete_job` | 删除 Job 账本与临时 clips（不删参考图/分镜素材） |
 | GET/PUT | `/pipeline/config` | 读写配置 |
+
+### 模板 schema 与通用出片
+
+Agent 换绑任意已导入模板时：读 `GET /pipeline/templates` 的 `bindings` → `GET /pipeline/templates/:id` 拿暴露字段 → 用 `field.id` 填 `run_template` 的 `values`/`files`，或写入 graph 节点的可选 `inputs`。未显式填写的口仍走启发式（首个 text/multiline←prompt，image/audio 按序，时长猜 duration/时长标签）。
 
 ### 参考图复用
 

@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../comfy/comfy_template_store.dart';
 import 'pipeline_assets.dart';
+import 'pipeline_comfy.dart';
 import 'pipeline_engine.dart';
 import 'pipeline_host.dart';
 import 'pipeline_models.dart';
@@ -15,11 +17,14 @@ import 'pipeline_store.dart';
 /// - GET  /pipeline/jobs
 /// - GET  /pipeline/jobs/:id
 /// - GET  /pipeline/assets/refs
+/// - GET  /pipeline/templates
+/// - GET  /pipeline/templates/:id
 /// - POST /pipeline/resolve_refs
 /// - POST /pipeline/parse_intent
 /// - POST /pipeline/create_job
 /// - POST /pipeline/submit_graph
 /// - POST /pipeline/run_job
+/// - POST /pipeline/run_template
 /// - POST /pipeline/submit_review_batch
 /// - POST /pipeline/ack_agent_step
 /// - POST /pipeline/revise_scene
@@ -136,6 +141,22 @@ class PipelineBridge {
         final cfg = PipelineConfig.fromJson(body);
         await _store.saveConfig(cfg);
         await _json(req, cfg.toJson());
+        return;
+      }
+      if (req.method == 'GET' && path == '/pipeline/templates') {
+        await _json(req, await _templatesList());
+        return;
+      }
+      final templateMatch =
+          RegExp(r'^/pipeline/templates/([^/]+)$').firstMatch(path);
+      if (req.method == 'GET' && templateMatch != null) {
+        final id = Uri.decodeComponent(templateMatch.group(1)!);
+        final detail = await _templateDetail(id);
+        if (detail == null) {
+          await _json(req, {'error': '模板不存在: $id'}, status: 404);
+          return;
+        }
+        await _json(req, detail);
         return;
       }
       if (req.method == 'GET' && path == '/pipeline/assets/refs') {
@@ -256,6 +277,88 @@ class PipelineBridge {
         }
         return;
       }
+      if (req.method == 'POST' && path == '/pipeline/run_template') {
+        final body = await _readJson(req);
+        final templateId = '${body['templateId'] ?? ''}'.trim();
+        final destDir = '${body['destDir'] ?? ''}'.trim();
+        if (templateId.isEmpty) {
+          await _json(req, {'error': '缺少 templateId'}, status: 400);
+          return;
+        }
+        if (destDir.isEmpty) {
+          await _json(req, {'error': '缺少 destDir'}, status: 400);
+          return;
+        }
+        final preferredName =
+            '${body['preferredName'] ?? body['name'] ?? 'out'}'.trim();
+        final valuesRaw = body['values'];
+        final filesRaw = body['files'];
+        final enabledRaw = body['enabledByNode'];
+        final values = <String, dynamic>{};
+        if (valuesRaw is Map) {
+          for (final e in valuesRaw.entries) {
+            values['${e.key}'] = e.value;
+          }
+        }
+        final files = <String, String>{};
+        if (filesRaw is Map) {
+          for (final e in filesRaw.entries) {
+            final path = '${e.value}'.trim();
+            if (path.isNotEmpty) files['${e.key}'] = path;
+          }
+        }
+        Map<String, bool>? enabledByNode;
+        if (enabledRaw is Map) {
+          enabledByNode = {
+            for (final e in enabledRaw.entries) '${e.key}': e.value == true,
+          };
+        }
+        final imagePaths = <String>[
+          for (final e in (body['imagePaths'] as List? ?? const []))
+            if ('$e'.trim().isNotEmpty) '$e'.trim(),
+        ];
+        final audioPaths = <String>[
+          for (final e in (body['audioPaths'] as List? ?? const []))
+            if ('$e'.trim().isNotEmpty) '$e'.trim(),
+        ];
+        final promptText = '${body['prompt'] ?? body['promptText'] ?? ''}'.trim();
+        final duration = (body['duration'] as num?)?.toDouble();
+        final cfg = await _store.loadConfig();
+        final runner = PipelineComfyRunner(cfg);
+        try {
+          await runner.prepare();
+          final path = await runner.runTemplate(
+            templateId: templateId,
+            destDir: destDir,
+            preferredName: preferredName.isEmpty ? 'out' : preferredName,
+            values: values,
+            files: files,
+            enabledByNode: enabledByNode,
+            promptText: promptText.isEmpty ? null : promptText,
+            extraImagePaths: imagePaths,
+            extraAudioPaths: audioPaths,
+            durationSeconds: duration,
+          );
+          if (path == null) {
+            await _json(
+              req,
+              {'error': '出片失败或模板不存在: $templateId'},
+              status: 400,
+            );
+            return;
+          }
+          await _json(req, {
+            'ok': true,
+            'templateId': templateId,
+            'outputPath': path,
+          });
+        } catch (e) {
+          await _json(req, {'error': '$e'}, status: 500);
+        } finally {
+          runner.close();
+        }
+        return;
+      }
       if (req.method == 'POST' && path == '/pipeline/submit_review_batch') {
         final body = await _readJson(req);
         final jobId = '${body['jobId'] ?? ''}'.trim();
@@ -371,6 +474,63 @@ class PipelineBridge {
         await _json(req, {'error': '$e'}, status: 500);
       } catch (_) {}
     }
+  }
+
+  Future<Map<String, dynamic>> _templatesList() async {
+    final cfg = await _store.loadConfig();
+    final bindings = <String, String>{
+      'ref_character': cfg.refCharacterTemplateId,
+      'ref_scene': cfg.refSceneTemplateId,
+      'ref_prop': cfg.refPropTemplateId,
+      'shot_video': cfg.shotVideoTemplateId,
+    };
+    final roleByTemplate = <String, List<String>>{};
+    for (final e in bindings.entries) {
+      final tid = e.value.trim();
+      if (tid.isEmpty) continue;
+      roleByTemplate.putIfAbsent(tid, () => []).add(e.key);
+    }
+    final all = await ComfyTemplateStore.loadTemplates();
+    return {
+      'bindings': bindings,
+      'count': all.length,
+      'templates': [
+        for (final t in all)
+          {
+            'id': t.id,
+            'name': t.name,
+            'roles': roleByTemplate[t.id] ?? const <String>[],
+            'fieldCount': [
+              for (final n in t.nodes) ...n.fields,
+            ].length,
+          },
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>?> _templateDetail(String id) async {
+    final tid = id.trim();
+    if (tid.isEmpty) return null;
+    final all = await ComfyTemplateStore.loadTemplates();
+    for (final t in all) {
+      if (t.id != tid) continue;
+      final fields = [
+        for (final n in t.nodes) ...n.fields.map((f) => f.toJson()),
+      ];
+      final cfg = await _store.loadConfig();
+      final roles = <String>[
+        if (cfg.refCharacterTemplateId == tid) 'ref_character',
+        if (cfg.refSceneTemplateId == tid) 'ref_scene',
+        if (cfg.refPropTemplateId == tid) 'ref_prop',
+        if (cfg.shotVideoTemplateId == tid) 'shot_video',
+      ];
+      return {
+        ...t.toJson(),
+        'roles': roles,
+        'fields': fields,
+      };
+    }
+    return null;
   }
 
   Map<String, dynamic> _parseIntent(Map<String, dynamic> body) {

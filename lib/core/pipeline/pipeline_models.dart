@@ -300,7 +300,10 @@ class PipelineRefNode {
     this.status = 'pending',
     this.reviewNote = '',
     this.round = 0,
-  });
+    Map<String, dynamic>? inputs,
+  }) : inputs = inputs == null || inputs.isEmpty
+            ? const {}
+            : Map<String, dynamic>.from(inputs);
 
   final String id;
   final String kind; // character | scene | prop
@@ -312,7 +315,11 @@ class PipelineRefNode {
   String reviewNote;
   int round;
 
+  /// 按模板 `field.id` 精细控参；标量或本地绝对路径均可，执行器按 widget 分流。
+  Map<String, dynamic> inputs;
+
   factory PipelineRefNode.fromJson(Map<String, dynamic> json) {
+    final rawInputs = json['inputs'];
     return PipelineRefNode(
       id: '${json['id'] ?? ''}',
       kind: '${json['kind'] ?? 'character'}',
@@ -326,6 +333,9 @@ class PipelineRefNode {
       status: '${json['status'] ?? 'pending'}',
       reviewNote: '${json['reviewNote'] ?? ''}',
       round: (json['round'] as num?)?.toInt() ?? 0,
+      inputs: rawInputs is Map
+          ? rawInputs.map((k, v) => MapEntry('$k', v))
+          : null,
     );
   }
 
@@ -339,6 +349,7 @@ class PipelineRefNode {
         'status': status,
         'reviewNote': reviewNote,
         'round': round,
+        if (inputs.isNotEmpty) 'inputs': inputs,
       };
 }
 
@@ -353,7 +364,10 @@ class PipelineShotNode {
     this.status = 'pending',
     this.reviewNote = '',
     this.round = 0,
-  });
+    Map<String, dynamic>? inputs,
+  }) : inputs = inputs == null || inputs.isEmpty
+            ? const {}
+            : Map<String, dynamic>.from(inputs);
 
   final String id;
   String title;
@@ -365,7 +379,11 @@ class PipelineShotNode {
   String reviewNote;
   int round;
 
+  /// 按模板 `field.id` 精细控参；标量或本地绝对路径均可，执行器按 widget 分流。
+  Map<String, dynamic> inputs;
+
   factory PipelineShotNode.fromJson(Map<String, dynamic> json) {
+    final rawInputs = json['inputs'];
     return PipelineShotNode(
       id: '${json['id'] ?? ''}',
       title: '${json['title'] ?? json['id'] ?? ''}',
@@ -378,6 +396,9 @@ class PipelineShotNode {
       status: '${json['status'] ?? 'pending'}',
       reviewNote: '${json['reviewNote'] ?? ''}',
       round: (json['round'] as num?)?.toInt() ?? 0,
+      inputs: rawInputs is Map
+          ? rawInputs.map((k, v) => MapEntry('$k', v))
+          : null,
     );
   }
 
@@ -391,6 +412,7 @@ class PipelineShotNode {
         'status': status,
         'reviewNote': reviewNote,
         'round': round,
+        if (inputs.isNotEmpty) 'inputs': inputs,
       };
 }
 

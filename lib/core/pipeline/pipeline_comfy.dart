@@ -266,11 +266,12 @@ class PipelineComfyRunner {
     required String destDir,
   }) async {
     final templateId = _templateIdForRefKind(node.kind);
-    return _runTemplateToFile(
+    return runTemplate(
       templateId: templateId,
       promptText: node.prompt.isNotEmpty ? node.prompt : node.title,
       destDir: destDir,
       preferredName: node.id,
+      inputs: node.inputs,
     );
   }
 
@@ -294,7 +295,7 @@ class PipelineComfyRunner {
         }
       }
     }
-    return _runTemplateToFile(
+    return runTemplate(
       templateId: config.shotVideoTemplateId,
       promptText: shot.prompt.isNotEmpty ? shot.prompt : shot.title,
       destDir: destDir,
@@ -302,14 +303,20 @@ class PipelineComfyRunner {
       extraImagePaths: imagePaths,
       extraAudioPaths: audioPaths,
       durationSeconds: shot.duration,
+      inputs: shot.inputs,
     );
   }
 
-  Future<String?> _runTemplateToFile({
+  /// 按 `field.id` 填参出片；未显式给出的口再走启发式（prompt / 图音频序 / 时长）。
+  Future<String?> runTemplate({
     required String templateId,
-    required String promptText,
     required String destDir,
-    required String preferredName,
+    String preferredName = 'out',
+    Map<String, dynamic> values = const {},
+    Map<String, String> files = const {},
+    Map<String, dynamic> inputs = const {},
+    Map<String, bool>? enabledByNode,
+    String? promptText,
     List<String> extraImagePaths = const [],
     List<String> extraAudioPaths = const [],
     double? durationSeconds,
@@ -325,47 +332,87 @@ class PipelineComfyRunner {
 
       final workflow = await ComfyTemplateStore.loadWorkflowMap(template);
       final nodes = template.nodes;
-      final values = <String, dynamic>{};
-      final enabled = <String, bool>{
-        for (final n in nodes) n.nodeId: n.defaultEnabled,
+      final fieldById = <String, ComfyExposedField>{
+        for (final n in nodes)
+          for (final f in n.fields) f.id: f,
       };
 
-      var textFilled = false;
+      final merged = <String, dynamic>{...values};
+      final filePaths = <String, String>{...files};
+
+      for (final e in inputs.entries) {
+        final field = fieldById[e.key];
+        if (field == null) continue;
+        if (field.widget == ComfyWidgetKind.image ||
+            field.widget == ComfyWidgetKind.audio) {
+          final path = '${e.value}'.trim();
+          if (path.isNotEmpty) filePaths[e.key] = path;
+        } else if (!merged.containsKey(e.key)) {
+          merged[e.key] = e.value;
+        }
+      }
+
+      for (final e in filePaths.entries) {
+        final path = e.value.trim();
+        if (path.isEmpty) continue;
+        final file = File(path);
+        if (!await file.exists()) continue;
+        final uploaded = await client.ensureInputFile(file);
+        merged[e.key] = uploaded.name;
+      }
+
+      final enabled = <String, bool>{
+        for (final n in nodes) n.nodeId: n.defaultEnabled,
+        if (enabledByNode != null) ...enabledByNode,
+      };
+
+      // 启发式：仅填充尚未显式给出的口。
+      var textFilled = merged.keys.any((id) {
+        final f = fieldById[id];
+        return f != null &&
+            (f.widget == ComfyWidgetKind.multiline ||
+                f.widget == ComfyWidgetKind.text);
+      });
       var imageIdx = 0;
       var audioIdx = 0;
+      final prompt = promptText?.trim() ?? '';
       for (final node in nodes) {
         final isLoaderNode = node.classType == 'LoadImage' ||
             node.classType == 'LoadAudio' ||
             node.classType == 'VHS_LoadVideo';
         for (final field in node.fields) {
+          if (merged.containsKey(field.id)) continue;
           final w = field.widget;
-          if (!textFilled && w == ComfyWidgetKind.multiline) {
-            values[field.id] = promptText;
+          if (!textFilled &&
+              prompt.isNotEmpty &&
+              w == ComfyWidgetKind.multiline) {
+            merged[field.id] = prompt;
             textFilled = true;
           } else if (!textFilled &&
+              prompt.isNotEmpty &&
               w == ComfyWidgetKind.text &&
               !isLoaderNode) {
-            values[field.id] = promptText;
+            merged[field.id] = prompt;
             textFilled = true;
           } else if (w == ComfyWidgetKind.image &&
               imageIdx < extraImagePaths.length) {
             final file = File(extraImagePaths[imageIdx++]);
             if (await file.exists()) {
               final uploaded = await client.ensureInputFile(file);
-              values[field.id] = uploaded.name;
+              merged[field.id] = uploaded.name;
             }
           } else if (w == ComfyWidgetKind.audio &&
               audioIdx < extraAudioPaths.length) {
             final file = File(extraAudioPaths[audioIdx++]);
             if (await file.exists()) {
               final uploaded = await client.ensureInputFile(file);
-              values[field.id] = uploaded.name;
+              merged[field.id] = uploaded.name;
             }
           } else if (w == ComfyWidgetKind.float &&
               durationSeconds != null &&
               (node.label.toLowerCase().contains('duration') ||
                   field.label.contains('时长'))) {
-            values[field.id] = durationSeconds;
+            merged[field.id] = durationSeconds;
           }
         }
       }
@@ -375,18 +422,22 @@ class PipelineComfyRunner {
         final isLoader =
             ct == 'LoadImage' || ct == 'LoadAudio' || ct == 'VHS_LoadVideo';
         if (!isLoader) continue;
-        if (node.fields.any((f) => values.containsKey(f.id))) continue;
+        if (node.fields.any((f) => merged.containsKey(f.id))) continue;
+        // 调用方显式指定了使能则保留。
+        if (enabledByNode != null && enabledByNode.containsKey(node.nodeId)) {
+          continue;
+        }
         enabled[node.nodeId] = false;
       }
 
-      final prompt = ComfyDiscover.applyExposedValues(
+      final promptGraph = ComfyDiscover.applyExposedValues(
         workflow,
         nodes,
-        values,
+        merged,
         enabledByNode: enabled,
       );
-      ComfyDiscover.randomizeSeedInputs(prompt);
-      final history = await client.runPrompt(prompt);
+      ComfyDiscover.randomizeSeedInputs(promptGraph);
+      final history = await client.runPrompt(promptGraph);
       await Directory(destDir).create(recursive: true);
       final saved = await client.saveOutputsToDir(
         historyEntry: history,
