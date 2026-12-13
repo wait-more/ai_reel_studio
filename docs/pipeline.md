@@ -87,6 +87,7 @@
   "gates": { "beforeFirstVideo": false, "onReviewExhausted": true },
   "comfyConcurrency": 0,
   "comfyServerId": "",
+  "channels": { "voice": "" },
   "bridgePort": 7829
 }
 ```
@@ -95,8 +96,11 @@
 - `comfyConcurrency`：`0`=自动（并行度=在线实例数）；`>0` 时上限截断到在线数。
 - 多 Job 共用进程内 Comfy 租约池（busy/排队），避免各自按「空队列」抢同一批实例。  
 - 指定 `comfyServerId` 时只跑那一台。
+- `channels.voice`：语音生成渠道 URL（流水线面板可填）；空表示未配置。Agent 用 `GET /pipeline/config` 读取。
 
 在「流水线」面板绑定已导入的 Comfy 模板；模板需暴露 prompt 文本字段，视频模板另暴露 image 参考口。
+
+语音渠道在同一面板「执行策略」下填写；Studio 只存 URL，具体 TTS 请求约定由 Agent / 同级 skill 处理。
 
 ## OpenCode Skill
 

@@ -729,6 +729,44 @@ class _PipelineConfigPane extends ConsumerStatefulWidget {
 class _PipelineConfigPaneState extends ConsumerState<_PipelineConfigPane> {
   PipelineConfig? _local;
   bool _saving = false;
+  final _voiceUrlCtrl = TextEditingController();
+  final _voiceUrlFocus = FocusNode();
+  var _voiceUrlSynced = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _voiceUrlFocus.addListener(_onVoiceUrlFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    _voiceUrlFocus.removeListener(_onVoiceUrlFocusChanged);
+    _voiceUrlFocus.dispose();
+    _voiceUrlCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncVoiceUrlField(PipelineConfig cfg) {
+    if (_voiceUrlFocus.hasFocus) return;
+    final next = cfg.voiceChannelUrl;
+    if (!_voiceUrlSynced || _voiceUrlCtrl.text != next) {
+      _voiceUrlCtrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+      _voiceUrlSynced = true;
+    }
+  }
+
+  void _onVoiceUrlFocusChanged() {
+    if (_voiceUrlFocus.hasFocus) return;
+    final cfg = _local;
+    if (cfg == null) return;
+    final next = _voiceUrlCtrl.text.trim();
+    if (next == cfg.voiceChannelUrl) return;
+    unawaited(_save(cfg.copyWith(voiceChannelUrl: next)));
+  }
 
   Future<void> _save(PipelineConfig next) async {
     setState(() {
@@ -838,6 +876,7 @@ class _PipelineConfigPaneState extends ConsumerState<_PipelineConfigPane> {
         if (_saving) return;
         if (!mounted) return;
         setState(() => _local = cfg);
+        _syncVoiceUrlField(cfg);
       });
     });
 
@@ -845,6 +884,12 @@ class _PipelineConfigPaneState extends ConsumerState<_PipelineConfigPane> {
         _local ?? async.maybeWhen(data: (c) => c, orElse: () => null);
     if (cfg == null) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (!_voiceUrlSynced) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncVoiceUrlField(cfg);
+      });
     }
 
     final scheme = Theme.of(context).colorScheme;
@@ -1272,6 +1317,82 @@ class _PipelineConfigPaneState extends ConsumerState<_PipelineConfigPane> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '语音渠道',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '配音 / TTS 服务 URL；Agent 经 GET /pipeline/config 读取 channels.voice',
+            style: TextStyle(
+              fontSize: 11,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _voiceUrlCtrl,
+            builder: (context, value, _) {
+              return TextField(
+                controller: _voiceUrlCtrl,
+                focusNode: _voiceUrlFocus,
+                keyboardType: TextInputType.url,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontFamily: 'Consolas',
+                  color: scheme.onSurface,
+                ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'https://example.com/tts',
+                  hintStyle: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                  filled: true,
+                  fillColor: scheme.surface.withValues(alpha: 0.4),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: scheme.outlineVariant),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: scheme.outlineVariant),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: scheme.primary, width: 1.2),
+                  ),
+                  suffixIcon: value.text.trim().isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空',
+                          icon: const Icon(Icons.clear, size: 16),
+                          onPressed: () {
+                            _voiceUrlCtrl.clear();
+                            unawaited(
+                              _save(cfg.copyWith(voiceChannelUrl: '')),
+                            );
+                          },
+                        ),
+                ),
+                onSubmitted: (v) {
+                  final next = v.trim();
+                  if (next == cfg.voiceChannelUrl) return;
+                  unawaited(_save(cfg.copyWith(voiceChannelUrl: next)));
+                },
+              );
+            },
           ),
         ],
       ),

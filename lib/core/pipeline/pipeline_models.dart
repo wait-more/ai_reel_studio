@@ -180,6 +180,7 @@ class PipelineConfig {
     this.refPropTemplateId = '',
     this.shotVideoTemplateId = '',
     this.comfyServerId = '',
+    this.voiceChannelUrl = '',
     this.maxRefReviewRounds = 3,
     this.maxClipReviewRounds = 1,
     this.autoReviewClips = true,
@@ -193,6 +194,9 @@ class PipelineConfig {
   final String refPropTemplateId;
   final String shotVideoTemplateId;
   final String comfyServerId;
+
+  /// 语音生成渠道（HTTP 服务基址或完整 API URL，由 Agent / 同级 skill 按约定调用）。
+  final String voiceChannelUrl;
   final int maxRefReviewRounds;
   final int maxClipReviewRounds;
   final bool autoReviewClips;
@@ -205,12 +209,15 @@ class PipelineConfig {
     final templates = (j['templates'] as Map?)?.cast<String, dynamic>() ?? {};
     final rounds = (j['maxReviewRounds'] as Map?)?.cast<String, dynamic>() ?? {};
     final gates = (j['gates'] as Map?)?.cast<String, dynamic>() ?? {};
+    final channels = (j['channels'] as Map?)?.cast<String, dynamic>() ?? {};
     return PipelineConfig(
       refCharacterTemplateId: '${templates['ref_character'] ?? ''}',
       refSceneTemplateId: '${templates['ref_scene'] ?? ''}',
       refPropTemplateId: '${templates['ref_prop'] ?? ''}',
       shotVideoTemplateId: '${templates['shot_video'] ?? ''}',
       comfyServerId: '${j['comfyServerId'] ?? ''}',
+      voiceChannelUrl:
+          '${channels['voice'] ?? j['voiceChannelUrl'] ?? ''}'.trim(),
       maxRefReviewRounds: (rounds['ref'] as num?)?.toInt() ?? 3,
       maxClipReviewRounds: (rounds['clip'] as num?)?.toInt() ?? 1,
       autoReviewClips: j['autoReviewClips'] as bool? ?? true,
@@ -229,6 +236,9 @@ class PipelineConfig {
           'shot_video': shotVideoTemplateId,
         },
         'comfyServerId': comfyServerId,
+        'channels': {
+          'voice': voiceChannelUrl,
+        },
         'maxReviewRounds': {
           'ref': maxRefReviewRounds,
           'clip': maxClipReviewRounds,
@@ -248,6 +258,7 @@ class PipelineConfig {
     String? refPropTemplateId,
     String? shotVideoTemplateId,
     String? comfyServerId,
+    String? voiceChannelUrl,
     int? maxRefReviewRounds,
     int? maxClipReviewRounds,
     bool? autoReviewClips,
@@ -262,6 +273,7 @@ class PipelineConfig {
       refPropTemplateId: refPropTemplateId ?? this.refPropTemplateId,
       shotVideoTemplateId: shotVideoTemplateId ?? this.shotVideoTemplateId,
       comfyServerId: comfyServerId ?? this.comfyServerId,
+      voiceChannelUrl: voiceChannelUrl ?? this.voiceChannelUrl,
       maxRefReviewRounds: maxRefReviewRounds ?? this.maxRefReviewRounds,
       maxClipReviewRounds: maxClipReviewRounds ?? this.maxClipReviewRounds,
       autoReviewClips: autoReviewClips ?? this.autoReviewClips,
