@@ -38,7 +38,7 @@ metadata:
 
 ```
 接通桥 → 定 chapterPath → 分镜脚本完备（缺则同级 skill 补齐并落盘）
-  → 判 intent → create_job → 组 graph（复用参考库）→ submit_graph
+  → 判 intent → create_job → 组 graph（跨场复用实体先入 refs，再挂 shot）→ submit_graph
   → 轮询到终态（waiting_agent 必须回写）→ 用分镜素材路径汇报
 ```
 
@@ -107,17 +107,23 @@ POST /pipeline/create_job
 
 1. **以分镜脚本为准**读场/镜与英文提示词（中文对照供理解；`graph` 的 `prompt` 用英文）。  
 2. 禁止在完备脚本已存在时另起口头分镜；缺脚本走 §4.2，不在本 skill 临场瞎编。  
-3. **先查可复用参考**（禁止不查就全量重出；优先「参考库」，见 §7）：  
-   - `GET /pipeline/assets/refs?q=...&kind=character|scene|prop`  
-   - 或 `POST /pipeline/resolve_refs` `{ "refs":[...], "minScore":40 }`  
-   - 并人工核对季度/全局分层，避免漏目录。  
-4. 组装 `graph`（**Job 契约**，与当前绑了哪个 Comfy 模板无关）：  
+3. **跨场复用实体闸门**（组 `shots` / 出视频之前必做；漏做则不得 `submit_graph`）：  
+   1. 从分镜脚本列出**当前任务范围内每场**出现的人 / 物 / 场景 / 声音（角色定妆、道具、场景底板、需固定音色的配音等）。  
+   2. 对照本集 / 本季 / 本剧范围（及参考库文档、已有定妆与物料）判断：该实体是否还出现在**其它场或其它集**。跨场/跨集复用 → 必须进 `refs[]`（`kind`=`character|prop|scene|audio`），且每个用到它的 `shots[].refIds` 必须挂上对应 `ref.id`。  
+   3. 对上述 `refs`：先 `GET /pipeline/assets/refs` 或 `POST /pipeline/resolve_refs` + 核对参考库分层（§7）。命中 → 绝对 `outputPath` + `status:"ready"`；未命中 → `pending`（由流水线先 `gen_refs` 再 `gen_clips`）。  
+   4. **禁止**以「本场专用」「提示词里已经写了」「无需参考」「直接出视频」等理由跳过跨场/跨集实体；禁止空 `refIds` 硬出视频。仅当核对后确认该实体**只出现在本场、且不跨场/跨集/跨季复用**时，才可不进 `refs`（仍须在汇报里写明依据）。  
+4. **首次出场姓名牌**（提示词检查；出视频前必做）：  
+   - 对当前任务中每位**人物**：对照本集 / 本季 / 本剧已有分镜与成片，判断是否为**第一次视觉出场**。  
+   - 是 → 其**亮相镜**的英文提示词与中文对照须写明：**竖行姓名牌**展示该角色姓名（画面内竖排名牌/名条，勿写成横条字幕除非项目另有约定）。  
+   - 分镜脚本缺这一笔 → 按 §4.3 **落盘补进**该场提示词后再组 graph；禁止只改 `graph.prompt` 不改脚本。  
+   - 非首次出场：不要重复加姓名牌（除非用户或脚本明确要求）。  
+5. 组装 `graph`（**Job 契约**，与当前绑了哪个 Comfy 模板无关）：  
    - `refs[]`：`id` `kind` `title` `prompt` `dependsOn`；可复用时加绝对 `outputPath` + `status:"ready"`，否则 `pending`、不写 `outputPath`。  
-   - `shots[]`：`id` `title` `prompt` `refIds`；可选 `duration`。  
-   - 生成后参考须落入正确参考库路径、规范命名，并**同步参考提示词文档**（§7）。  
+   - `shots[]`：`id` `title` `prompt` `refIds`；可选 `duration`。`refIds` 须覆盖本镜用到的、已按上一步纳入的参考；首次出场亮相镜的 `prompt` 须已含竖行姓名牌。  
+   - 新出参考落入参考库路径、规范命名，并**同步参考提示词文档**（§7）。  
    - **Comfy 模板参数不在上述键里。** 服务端按 `config.templates` 绑定跑模板，并把 `prompt` / 参考图路径 / `duration` 启发式灌进该模板未占用的暴露口。  
    - 要按暴露口精确填：`GET /pipeline/templates` → 绑定 id → `GET /pipeline/templates/<id>` → 只用当次 `fields[].id` 写可选 `inputs`（或单次 `POST /pipeline/run_template` 的 `values`/`files`）。禁止臆造 fieldId、禁止复用其它模板/旧对话的 id。  
-5. 提交：
+6. 提交：
 
 ```http
 POST /pipeline/submit_graph
@@ -202,6 +208,8 @@ POST /pipeline/revise_scene
 - 无视参考库结构乱建目录/随意命名；改参考不同步提示词文档  
 - 不查同级 skill，在本流程临场拆镜或杜撰提示词  
 - 不查 `/pipeline/assets/refs`（及参考库）就全量重出参考  
+- 跳过跨场/跨集复用的人/物/场景/声音：未入 `refs`、未挂 `refIds`、或声称「无需生成参考」就出视频  
+- 人物首次视觉出场却未在亮相镜提示词（及分镜脚本落盘）写明竖行姓名牌  
 - 中途问「参考图是否满意再继续」（除非 `failed_needs_human`）  
 - 每张图单独开一轮人工会话  
 - 不调桥、口头说已完成（`GET` 未到 `succeeded` 不能结案）  
