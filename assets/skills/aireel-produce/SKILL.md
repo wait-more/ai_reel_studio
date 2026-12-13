@@ -142,7 +142,7 @@ POST /pipeline/submit_graph
   | `waiting_agent` + `review_refs` | 看图后必须 `submit_review_batch`（`phase:"refs"`）或 `ack_agent_step`；空 `items`=全 pass；仅崩坏才 `pass:false`+`newPrompt`，并落盘回写分镜脚本；重出参考还须按 §7 落盘+同步文档 |
   | `waiting_agent` + `review_clips` | 同样必须 `submit_review_batch`（`phase:"clips"`）或 `ack_agent_step` |
   | `succeeded` | 汇报 **`materialsDir`（分镜素材）** 路径；说明复用/新建参考；**不要**把临时 `clipsTempDir` 当交付 |
-  | `failed_needs_human` / `waiting_human` | 说明原因，请用户处理；禁止假装完成 |
+  | `failed_needs_human` / `waiting_human` | 多为配置缺失/落盘硬故障；可 `run_job` 或 `revise_scene` 继续，禁止假装完成。生成失败一般仍在 `waiting_agent`，用 `submit_review_batch`（`pass:false`+`newPrompt`）返修，**无轮次上限** |
 
 **禁止**在仍是 `waiting_agent` 时对用户说「已完成」。
 
@@ -210,7 +210,7 @@ POST /pipeline/revise_scene
 - 不查 `/pipeline/assets/refs`（及参考库）就全量重出参考  
 - 跳过跨场/跨集复用的人/物/场景/声音：未入 `refs`、未挂 `refIds`、或声称「无需生成参考」就出视频  
 - 人物首次视觉出场却未在亮相镜提示词（及分镜脚本落盘）写明竖行姓名牌  
-- 中途问「参考图是否满意再继续」（除非 `failed_needs_human`）  
+- 中途问「参考图是否满意再继续」（配置/落盘硬故障除外）；不得因耗时或失败次数把任务推给人工  
 - 每张图单独开一轮人工会话  
 - 不调桥、口头说已完成（`GET` 未到 `succeeded` 不能结案）  
 - `waiting_agent` 看完却不 `submit_review_batch` / `ack_agent_step`  

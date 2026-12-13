@@ -181,10 +181,7 @@ class PipelineConfig {
     this.shotVideoTemplateId = '',
     this.comfyServerId = '',
     this.voiceChannelUrl = '',
-    this.maxRefReviewRounds = 3,
-    this.maxClipReviewRounds = 1,
     this.autoReviewClips = true,
-    this.beforeFirstVideoGate = false,
     this.comfyConcurrency = 0,
     this.bridgePort = 7829,
   });
@@ -197,18 +194,13 @@ class PipelineConfig {
 
   /// 语音生成渠道（HTTP 服务基址或完整 API URL，由 Agent / 同级 skill 按约定调用）。
   final String voiceChannelUrl;
-  final int maxRefReviewRounds;
-  final int maxClipReviewRounds;
   final bool autoReviewClips;
-  final bool beforeFirstVideoGate;
   final int comfyConcurrency;
   final int bridgePort;
 
   factory PipelineConfig.fromJson(Map<String, dynamic>? json) {
     final j = json ?? const {};
     final templates = (j['templates'] as Map?)?.cast<String, dynamic>() ?? {};
-    final rounds = (j['maxReviewRounds'] as Map?)?.cast<String, dynamic>() ?? {};
-    final gates = (j['gates'] as Map?)?.cast<String, dynamic>() ?? {};
     final channels = (j['channels'] as Map?)?.cast<String, dynamic>() ?? {};
     return PipelineConfig(
       refCharacterTemplateId: '${templates['ref_character'] ?? ''}',
@@ -218,10 +210,7 @@ class PipelineConfig {
       comfyServerId: '${j['comfyServerId'] ?? ''}',
       voiceChannelUrl:
           '${channels['voice'] ?? j['voiceChannelUrl'] ?? ''}'.trim(),
-      maxRefReviewRounds: (rounds['ref'] as num?)?.toInt() ?? 3,
-      maxClipReviewRounds: (rounds['clip'] as num?)?.toInt() ?? 1,
       autoReviewClips: j['autoReviewClips'] as bool? ?? true,
-      beforeFirstVideoGate: gates['beforeFirstVideo'] as bool? ?? false,
       // 0 = 自动（按在线 Comfy 实例数并行）
       comfyConcurrency: (j['comfyConcurrency'] as num?)?.toInt() ?? 0,
       bridgePort: (j['bridgePort'] as num?)?.toInt() ?? 7829,
@@ -239,15 +228,7 @@ class PipelineConfig {
         'channels': {
           'voice': voiceChannelUrl,
         },
-        'maxReviewRounds': {
-          'ref': maxRefReviewRounds,
-          'clip': maxClipReviewRounds,
-        },
         'autoReviewClips': autoReviewClips,
-        'gates': {
-          'beforeFirstVideo': beforeFirstVideoGate,
-          'onReviewExhausted': true,
-        },
         'comfyConcurrency': comfyConcurrency,
         'bridgePort': bridgePort,
       };
@@ -259,10 +240,7 @@ class PipelineConfig {
     String? shotVideoTemplateId,
     String? comfyServerId,
     String? voiceChannelUrl,
-    int? maxRefReviewRounds,
-    int? maxClipReviewRounds,
     bool? autoReviewClips,
-    bool? beforeFirstVideoGate,
     Object? comfyConcurrency = _keepInt,
     int? bridgePort,
   }) {
@@ -274,10 +252,7 @@ class PipelineConfig {
       shotVideoTemplateId: shotVideoTemplateId ?? this.shotVideoTemplateId,
       comfyServerId: comfyServerId ?? this.comfyServerId,
       voiceChannelUrl: voiceChannelUrl ?? this.voiceChannelUrl,
-      maxRefReviewRounds: maxRefReviewRounds ?? this.maxRefReviewRounds,
-      maxClipReviewRounds: maxClipReviewRounds ?? this.maxClipReviewRounds,
       autoReviewClips: autoReviewClips ?? this.autoReviewClips,
-      beforeFirstVideoGate: beforeFirstVideoGate ?? this.beforeFirstVideoGate,
       // 哨兵：允许显式写入 0（自动），避免 `0 ?? old` 语义踩坑
       comfyConcurrency: identical(comfyConcurrency, _keepInt)
           ? this.comfyConcurrency

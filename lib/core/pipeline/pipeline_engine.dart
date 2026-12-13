@@ -178,6 +178,9 @@ class PipelineEngine {
   }
 
   /// 开始/继续推进；Comfy 段异步跑，review 段进入 waiting_agent。
+  ///
+  /// 显式 `run_job` 时，历史遗留的 `waiting_human` / `failed_needs_human`
+  /// 也会清回 `queued`，交给 Agent 继续返修，不因耗时卡死。
   Future<PipelineJob> runJob(String jobId, {bool force = false}) async {
     if (_running.contains(jobId)) {
       return _store.loadJob(jobId);
@@ -186,6 +189,13 @@ class PipelineEngine {
     if (job.status == PipelineJobStatus.cancelled ||
         job.status == PipelineJobStatus.succeeded) {
       return job;
+    }
+    if (job.status == PipelineJobStatus.waitingHuman ||
+        job.status == PipelineJobStatus.failedNeedsHuman) {
+      job.status = PipelineJobStatus.queued;
+      job.error = null;
+      await _store.saveJob(job);
+      _notify();
     }
     unawaited(_drive(jobId));
     return _store.loadJob(jobId);
@@ -247,10 +257,9 @@ class PipelineEngine {
   }) async {
     final job = await _ensureControllable(jobId, force: force);
     final graph = await _store.loadGraph(jobId);
-    final cfg = await _store.loadConfig();
     final isRefs = phase == 'refs' || phase == 'review_refs';
 
-    // items 为空 = Agent 确认当前阶段全部通过（常见漏传清单导致状态不更新）
+    // items 为空 = 按现状自动确认：有产物且非 failed → pass；failed → 进 retry。
     var reviewItems = items;
     if (reviewItems.isEmpty) {
       if (isRefs) {
@@ -259,8 +268,11 @@ class PipelineEngine {
             if (r.status != 'skipped')
               PipelineReviewItem(
                 id: r.id,
-                pass: true,
-                note: 'agent_pass_all',
+                pass: r.status != 'failed' &&
+                    (r.outputPath?.trim().isNotEmpty ?? false),
+                note: r.status == 'failed'
+                    ? (r.reviewNote.isNotEmpty ? r.reviewNote : 'gen_failed')
+                    : 'agent_pass_all',
               ),
         ];
       } else {
@@ -269,8 +281,11 @@ class PipelineEngine {
             if (s.status != 'skipped')
               PipelineReviewItem(
                 id: s.id,
-                pass: true,
-                note: 'agent_pass_all',
+                pass: s.status != 'failed' &&
+                    (s.outputPath?.trim().isNotEmpty ?? false),
+                note: s.status == 'failed'
+                    ? (s.reviewNote.isNotEmpty ? s.reviewNote : 'gen_failed')
+                    : 'agent_pass_all',
               ),
         ];
       }
@@ -325,7 +340,7 @@ class PipelineEngine {
           'pass=${reviewItems.length - failCount} fail=$failCount';
     }
 
-    // 不设轮次上限：未通过就继续进 retry，交给智能体反复操作。
+    // 不设轮次上限、不设人工闸门：未通过就 retry，交给 Agent 反复操作。
     if (failCount > 0) {
       if (isRefs) {
         _ensureStep(job, 'gen_refs_retry', PipelineStepType.genRefsRetry);
@@ -340,17 +355,15 @@ class PipelineEngine {
       if (job.intent == PipelineIntent.refOnly) {
         _setCurrentStep(job, 'finalize', skipReason: '仅参考图，跳过视频');
         job.status = PipelineJobStatus.queued;
-      } else if (cfg.beforeFirstVideoGate) {
-        job.status = PipelineJobStatus.waitingHuman;
-        _setCurrentStep(job, 'gen_clips');
-        job.error = '参考图已通过；gates.beforeFirstVideo=true，等待人工放行';
       } else {
         _setCurrentStep(job, 'gen_clips');
         job.status = PipelineJobStatus.queued;
       }
+      job.error = null;
     } else {
       _setCurrentStep(job, 'finalize');
       job.status = PipelineJobStatus.queued;
+      job.error = null;
     }
 
     await _store.saveJob(job);
@@ -736,11 +749,11 @@ class PipelineEngine {
       step.detail =
           'ok=$ok fail=$fail · servers=${runner.onlineServerCount}';
       step.finishedAt = DateTime.now().toUtc();
+      // 全部失败也进 Agent 自检：可改 prompt 再 retry，不卡人工。
       if (fail > 0 && ok == 0) {
-        job.status = PipelineJobStatus.failedNeedsHuman;
-        job.error = '参考图全部失败';
-        await _store.saveJob(job);
-        return;
+        job.error = '参考图全部失败，等待 Agent 自检/返修';
+      } else {
+        job.error = null;
       }
       _setCurrentStep(job, 'review_refs');
       job.status = PipelineJobStatus.queued;
@@ -833,13 +846,13 @@ class PipelineEngine {
           'ok=$ok fail=$fail · servers=${runner.onlineServerCount}';
       step.finishedAt = DateTime.now().toUtc();
       if (fail > 0 && ok == 0) {
-        job.status = PipelineJobStatus.failedNeedsHuman;
-        job.error = '视频全部失败';
-        await _store.saveJob(job);
-        return;
+        job.error = '视频全部失败，等待 Agent 自检/返修';
+      } else {
+        job.error = null;
       }
 
-      if (cfg.autoReviewClips) {
+      if (cfg.autoReviewClips || (fail > 0 && ok == 0)) {
+        // 全失败时强制进 Agent 粗检，便于改词重出。
         _setCurrentStep(job, 'review_clips');
       } else {
         for (final s in graph.shots) {

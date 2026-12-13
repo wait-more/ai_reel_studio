@@ -76,8 +76,8 @@ Agent 换绑任意已导入模板时：读 `GET /pipeline/templates` 的 `bindin
 
 1. Agent `submit_graph` → `run_job` 后轮询 `get_job`
 2. 状态 `waiting_agent` 时立刻批量看图/抽帧，调用 `submit_review_batch`
-3. 不要中途问用户「参考图是否满意」（除非 `failed_needs_human`）
-4. `gates.beforeFirstVideo` 默认 `false`
+3. 不要中途问用户「参考图是否满意」（配置错误 / 落盘失败等硬故障除外）
+4. **无自检轮次上限、无视频前人工闸门**；生成失败也进 Agent 自检/返修，可反复操作
 
 ## 配置默认
 
@@ -89,9 +89,7 @@ Agent 换绑任意已导入模板时：读 `GET /pipeline/templates` 的 `bindin
     "ref_prop": "",
     "shot_video": ""
   },
-  "maxReviewRounds": { "ref": 3, "clip": 1 },
   "autoReviewClips": true,
-  "gates": { "beforeFirstVideo": false, "onReviewExhausted": true },
   "comfyConcurrency": 0,
   "comfyServerId": "",
   "channels": { "voice": "" },

@@ -437,7 +437,11 @@ class PipelineComfyRunner {
         enabledByNode: enabled,
       );
       ComfyDiscover.randomizeSeedInputs(promptGraph);
-      final history = await client.runPrompt(promptGraph);
+      // 流水线不设短超时：长视频/排队由 Agent 继续返修，不因等待转人工。
+      final history = await client.runPrompt(
+        promptGraph,
+        timeout: const Duration(hours: 12),
+      );
       await Directory(destDir).create(recursive: true);
       final saved = await client.saveOutputsToDir(
         historyEntry: history,

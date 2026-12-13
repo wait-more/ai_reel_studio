@@ -1247,16 +1247,8 @@ class _PipelineConfigPaneState extends ConsumerState<_PipelineConfigPane> {
           ),
           const SizedBox(height: 12),
           _StrategyToggleRow(
-            title: '视频前人工确认',
-            subtitle: '关：参考图过检后直接进视频',
-            value: cfg.beforeFirstVideoGate,
-            onChanged: (v) =>
-                unawaited(_save(cfg.copyWith(beforeFirstVideoGate: v))),
-          ),
-          const SizedBox(height: 8),
-          _StrategyToggleRow(
             title: '视频自动粗检',
-            subtitle: 'Agent 抽帧拦黑屏 / 错主体',
+            subtitle: 'Agent 抽帧拦黑屏 / 错主体；无轮次上限，失败可反复返修',
             value: cfg.autoReviewClips,
             onChanged: (v) =>
                 unawaited(_save(cfg.copyWith(autoReviewClips: v))),
