@@ -138,6 +138,36 @@ Color _jobAccent(ColorScheme cs, PipelineJobStatus s) => switch (s) {
       PipelineJobStatus.queued => cs.onSurfaceVariant,
     };
 
+/// 删除后保留详情：优先同位置之后的下一项，否则往前，再否则仅配置。
+String? _nextJobIdAfterDelete({
+  required List<PipelineJob> before,
+  required Set<String> deleted,
+  required String? focusedId,
+}) {
+  final remaining = [
+    for (final j in before)
+      if (!deleted.contains(j.id)) j.id,
+  ];
+  if (remaining.isEmpty) return null;
+  if (focusedId != null &&
+      !deleted.contains(focusedId) &&
+      remaining.contains(focusedId)) {
+    return focusedId;
+  }
+  final idx = focusedId == null
+      ? -1
+      : before.indexWhere((j) => j.id == focusedId);
+  if (idx >= 0) {
+    for (var i = idx + 1; i < before.length; i++) {
+      if (!deleted.contains(before[i].id)) return before[i].id;
+    }
+    for (var i = idx - 1; i >= 0; i--) {
+      if (!deleted.contains(before[i].id)) return before[i].id;
+    }
+  }
+  return remaining.first;
+}
+
 class PipelinePanel extends ConsumerStatefulWidget {
   const PipelinePanel({super.key});
 
@@ -147,6 +177,8 @@ class PipelinePanel extends ConsumerStatefulWidget {
 
 class _PipelinePanelState extends ConsumerState<PipelinePanel> {
   String? _selectedJobId;
+  final Set<String> _batchIds = {};
+  String? _batchAnchorId;
   List<ComfyTemplate> _templates = const [];
 
   @override
@@ -164,6 +196,166 @@ class _PipelinePanelState extends ConsumerState<PipelinePanel> {
     setState(() => _templates = tpls);
     bumpPipelineJobsTick(ref);
     bumpPipelineConfigTick(ref);
+  }
+
+  List<PipelineJob> _jobsSnapshot() =>
+      ref.read(pipelineJobsProvider).asData?.value ?? const [];
+
+  void _openConfig() {
+    setState(() {
+      _selectedJobId = null;
+      _batchIds.clear();
+      _batchAnchorId = null;
+    });
+  }
+
+  void _focusJob(String id, {bool clearBatch = true}) {
+    setState(() {
+      _selectedJobId = id;
+      if (clearBatch) {
+        _batchIds.clear();
+        _batchAnchorId = id;
+      }
+    });
+  }
+
+  void _onJobTap(String id) {
+    final ctrl = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final jobs = _jobsSnapshot();
+
+    if (shift && _batchAnchorId != null && jobs.isNotEmpty) {
+      final a = jobs.indexWhere((j) => j.id == _batchAnchorId);
+      final b = jobs.indexWhere((j) => j.id == id);
+      if (a >= 0 && b >= 0) {
+        final lo = a < b ? a : b;
+        final hi = a < b ? b : a;
+        setState(() {
+          _batchIds
+            ..clear()
+            ..addAll([for (var i = lo; i <= hi; i++) jobs[i].id]);
+          _selectedJobId = id;
+        });
+        return;
+      }
+    }
+
+    if (ctrl) {
+      setState(() {
+        if (_batchIds.contains(id)) {
+          _batchIds.remove(id);
+        } else {
+          _batchIds.add(id);
+        }
+        _batchAnchorId = id;
+        _selectedJobId = id;
+      });
+      return;
+    }
+
+    _focusJob(id);
+  }
+
+  void _selectAllJobs() {
+    final jobs = _jobsSnapshot();
+    if (jobs.isEmpty) return;
+    setState(() {
+      _batchIds
+        ..clear()
+        ..addAll([for (final j in jobs) j.id]);
+      _batchAnchorId = jobs.first.id;
+      _selectedJobId ??= jobs.first.id;
+    });
+  }
+
+  void _clearBatch() {
+    setState(() {
+      _batchIds.clear();
+      _batchAnchorId = _selectedJobId;
+    });
+  }
+
+  Future<void> _deleteJobs(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    final before = _jobsSnapshot();
+    final targets = [
+      for (final j in before)
+        if (ids.contains(j.id)) j,
+    ];
+    if (targets.isEmpty) return;
+
+    final foreignCount = targets.where(_isForeignHost).length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          title: Text(targets.length == 1 ? '删除任务' : '删除 ${targets.length} 个任务'),
+          content: Text(
+            foreignCount > 0
+                ? '将删除 ${targets.length} 条账本记录（含 $foreignCount 条他机任务，将强制清理）。\n'
+                    '不会删除剧目录下的「参考图」「分镜素材」文件。'
+                : '将删除 ${targets.length} 条账本记录。\n'
+                    '不会删除剧目录下的「参考图」「分镜素材」文件。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: scheme.error),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除'),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok != true || !mounted) return;
+
+    final deleted = <String>{};
+    Object? lastErr;
+    for (final j in targets) {
+      try {
+        await PipelineEngine.instance.deleteJob(j.id, force: true);
+        deleted.add(j.id);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    if (!mounted) return;
+    final next = _nextJobIdAfterDelete(
+      before: before,
+      deleted: deleted,
+      focusedId: _selectedJobId,
+    );
+    setState(() {
+      _batchIds.removeAll(deleted);
+      _selectedJobId = next;
+      _batchAnchorId = next;
+    });
+    bumpPipelineJobsTick(ref);
+
+    final idList = deleted.toList();
+    final idsLabel = idList.length <= 3
+        ? idList.join('、')
+        : '${idList.take(3).join('、')} 等 ${idList.length} 个';
+    if (deleted.isEmpty) {
+      showGlobalToast(context, '删除失败: $lastErr');
+    } else if (lastErr != null) {
+      showGlobalToast(
+        context,
+        '已删除 $idsLabel，另有失败: $lastErr',
+      );
+    } else {
+      showGlobalToast(
+        context,
+        deleted.length == 1 ? '已删除任务 $idsLabel' : '已删除任务：$idsLabel',
+      );
+    }
   }
 
   @override
@@ -186,7 +378,12 @@ class _PipelinePanelState extends ConsumerState<PipelinePanel> {
                     color: scheme.surfaceContainerLow,
                     child: _PipelineJobList(
                       selectedJobId: _selectedJobId,
-                      onSelect: (id) => setState(() => _selectedJobId = id),
+                      batchIds: _batchIds,
+                      onOpenConfig: _openConfig,
+                      onJobTap: _onJobTap,
+                      onSelectAll: _selectAllJobs,
+                      onClearBatch: _clearBatch,
+                      onDeleteBatch: () => unawaited(_deleteJobs({..._batchIds})),
                     ),
                   ),
                 ),
@@ -197,11 +394,10 @@ class _PipelinePanelState extends ConsumerState<PipelinePanel> {
                     child: _selectedJobId == null
                         ? _PipelineConfigPane(templates: _templates)
                         : _PipelineJobDetail(
+                            key: ValueKey(_selectedJobId),
                             jobId: _selectedJobId!,
-                            onDeleted: () {
-                              setState(() => _selectedJobId = null);
-                              bumpPipelineJobsTick(ref);
-                            },
+                            onRequestDelete: (id) =>
+                                unawaited(_deleteJobs({id})),
                           ),
                   ),
                 ),
@@ -370,16 +566,28 @@ class _HeaderIconBtn extends StatelessWidget {
 class _PipelineJobList extends ConsumerWidget {
   const _PipelineJobList({
     required this.selectedJobId,
-    required this.onSelect,
+    required this.batchIds,
+    required this.onOpenConfig,
+    required this.onJobTap,
+    required this.onSelectAll,
+    required this.onClearBatch,
+    required this.onDeleteBatch,
   });
 
   final String? selectedJobId;
-  final ValueChanged<String?> onSelect;
+  final Set<String> batchIds;
+  final VoidCallback onOpenConfig;
+  final ValueChanged<String> onJobTap;
+  final VoidCallback onSelectAll;
+  final VoidCallback onClearBatch;
+  final VoidCallback onDeleteBatch;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final jobsAsync = ref.watch(pipelineJobsProvider);
+    final batching = batchIds.isNotEmpty;
+    final jobCount = jobsAsync.asData?.value.length ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -390,20 +598,53 @@ class _PipelineJobList extends ConsumerWidget {
             selected: selectedJobId == null,
             icon: Icons.tune_outlined,
             title: '流水线配置',
-            subtitle: '模板 · 闸门 · 并行',
-            onTap: () => onSelect(null),
+            subtitle: '模板 · 并行 · 语音',
+            onTap: onOpenConfig,
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Text(
-            '任务',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
-              color: scheme.onSurfaceVariant,
-            ),
+          padding: const EdgeInsets.fromLTRB(12, 2, 8, 6),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: batching
+                ? _BatchActionBar(
+                    key: const ValueKey('batch'),
+                    count: batchIds.length,
+                    allSelected: jobCount > 0 && batchIds.length >= jobCount,
+                    onSelectAll: onSelectAll,
+                    onClear: onClearBatch,
+                    onDelete: onDeleteBatch,
+                  )
+                : Padding(
+                    key: const ValueKey('label'),
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+                    child: Row(
+                      children: [
+                        Text(
+                          '任务',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (jobCount > 0)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 28),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              foregroundColor: scheme.onSurfaceVariant,
+                            ),
+                            onPressed: onSelectAll,
+                            child: const Text('全选', style: TextStyle(fontSize: 11)),
+                          ),
+                      ],
+                    ),
+                  ),
           ),
         ),
         Expanded(
@@ -425,14 +666,92 @@ class _PipelineJobList extends ConsumerWidget {
                   return _JobListCard(
                     job: j,
                     selected: j.id == selectedJobId,
-                    onTap: () => onSelect(j.id),
+                    checked: batchIds.contains(j.id),
+                    onTap: () => onJobTap(j.id),
                   );
                 },
               );
             },
           ),
         ),
+        if (!batching && jobCount > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              'Ctrl 多选 · Shift 连选',
+              style: TextStyle(
+                fontSize: 10,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+class _BatchActionBar extends StatelessWidget {
+  const _BatchActionBar({
+    super.key,
+    required this.count,
+    required this.allSelected,
+    required this.onSelectAll,
+    required this.onClear,
+    required this.onDelete,
+  });
+
+  final int count;
+  final bool allSelected;
+  final VoidCallback onSelectAll;
+  final VoidCallback onClear;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.check_circle_outline, size: 16, color: scheme.primary),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: scheme.primary,
+            ),
+          ),
+          const Spacer(),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: allSelected ? onClear : onSelectAll,
+            child: Text(
+              allSelected ? '取消' : '全选',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+          IconButton(
+            tooltip: '删除所选',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: EdgeInsets.zero,
+            onPressed: onDelete,
+            icon: Icon(Icons.delete_outline, size: 18, color: scheme.error),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -557,11 +876,13 @@ class _JobListCard extends StatelessWidget {
   const _JobListCard({
     required this.job,
     required this.selected,
+    required this.checked,
     required this.onTap,
   });
 
   final PipelineJob job;
   final bool selected;
+  final bool checked;
   final VoidCallback onTap;
 
   @override
@@ -569,11 +890,18 @@ class _JobListCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final accent = _jobAccent(scheme, job.status);
     final chapter = p.basename(job.chapterPath);
+    final borderColor = checked
+        ? scheme.primary.withValues(alpha: 0.55)
+        : selected
+            ? accent.withValues(alpha: 0.65)
+            : scheme.outlineVariant;
 
     return Material(
-      color: selected
-          ? scheme.surfaceContainerLowest
-          : scheme.surface.withValues(alpha: 0.55),
+      color: checked
+          ? scheme.primary.withValues(alpha: 0.07)
+          : selected
+              ? scheme.surfaceContainerLowest
+              : scheme.surface.withValues(alpha: 0.55),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         onTap: onTap,
@@ -581,11 +909,7 @@ class _JobListCard extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected
-                  ? accent.withValues(alpha: 0.65)
-                  : scheme.outlineVariant,
-            ),
+            border: Border.all(color: borderColor),
           ),
           clipBehavior: Clip.antiAlias,
           child: Stack(
@@ -595,10 +919,20 @@ class _JobListCard extends StatelessWidget {
                 top: 0,
                 bottom: 0,
                 child: ColoredBox(
-                  color: accent,
+                  color: checked ? scheme.primary : accent,
                   child: const SizedBox(width: 3),
                 ),
               ),
+              if (checked)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Icon(
+                    Icons.check_circle,
+                    size: 16,
+                    color: scheme.primary,
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
                 child: Column(
@@ -1606,12 +1940,13 @@ class _StrategyToggleRow extends StatelessWidget {
 
 class _PipelineJobDetail extends ConsumerStatefulWidget {
   const _PipelineJobDetail({
+    super.key,
     required this.jobId,
-    required this.onDeleted,
+    required this.onRequestDelete,
   });
 
   final String jobId;
-  final VoidCallback onDeleted;
+  final ValueChanged<String> onRequestDelete;
 
   @override
   ConsumerState<_PipelineJobDetail> createState() => _PipelineJobDetailState();
@@ -1657,45 +1992,7 @@ class _PipelineJobDetailState extends ConsumerState<_PipelineJobDetail> {
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, PipelineJob job) async {
-    final foreign = _isForeignHost(job);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(foreign ? '删除他机任务' : '删除任务'),
-        content: Text(
-          foreign
-              ? '这是其它机器创建的任务（host: ${job.hostId}）。\n'
-                  '确认后将强制删除共享账本记录 ${job.id}。\n'
-                  '不会删除剧目录下的「参考图」「分镜素材」文件。'
-              : '删除账本记录 ${job.id}？\n'
-                  '不会删除剧目录下的「参考图」「分镜素材」文件。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      // 面板删除是人工确认后的账本清理；他机任务必须 force。
-      await PipelineEngine.instance.deleteJob(job.id, force: true);
-      if (!context.mounted) return;
-      widget.onDeleted();
-      showGlobalToast(context, '已删除任务');
-    } catch (e) {
-      if (context.mounted) {
-        showGlobalToast(context, '删除失败: $e');
-      }
-    }
-  }
+  void _confirmDelete(PipelineJob job) => widget.onRequestDelete(job.id);
 
   @override
   Widget build(BuildContext context) {
@@ -1759,44 +2056,8 @@ class _PipelineJobDetailState extends ConsumerState<_PipelineJobDetail> {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: scheme.error,
                       ),
-                      onPressed: () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('删除任务？'),
-                            content: Text(
-                              '将删除 ${widget.jobId} 记录（不删剧目录物料）。'
-                              '若属于其它机器，确认后会强制清理账本。',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('否'),
-                              ),
-                              FilledButton(
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('删除'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (ok != true) return;
-                        try {
-                          await PipelineEngine.instance.deleteJob(
-                            widget.jobId,
-                            force: true,
-                          );
-                          bumpPipelineJobsTick(ref);
-                          widget.onDeleted();
-                          if (context.mounted) {
-                            showGlobalToast(context, '已删除任务');
-                          }
-                        } catch (e) {
-                          if (context.mounted) {
-                            showGlobalToast(context, '删除失败: $e');
-                          }
-                        }
-                      },
+                      onPressed: () =>
+                          widget.onRequestDelete(widget.jobId),
                       child: const Text('删除'),
                     ),
                   ],
@@ -1996,7 +2257,7 @@ class _PipelineJobDetailState extends ConsumerState<_PipelineJobDetail> {
                 _HeaderIconBtn(
                   icon: Icons.delete_outline,
                   tooltip: foreign ? '强制删除他机任务' : '删除任务',
-                  onPressed: () => _confirmDelete(context, job),
+                  onPressed: () => _confirmDelete(job),
                 ),
               ],
             ),
