@@ -201,6 +201,15 @@ if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
 if (-not (Test-Path (Join-Path $BuildDir 'ai_reel_studio.exe'))) {
   throw "App exe not found: $BuildDir"
 }
+# Catch CMAKE_INSTALL_PREFIX pointing at the wrong config (hollow Release = exe only).
+$AppSo = Join-Path $BuildDir 'data\app.so'
+$FlutterDll = Join-Path $BuildDir 'flutter_windows.dll'
+if (-not (Test-Path $FlutterDll)) {
+  throw "Incomplete bundle (missing flutter_windows.dll). CMAKE_INSTALL_PREFIX likely wrong: $BuildDir"
+}
+if ($Configuration -eq 'Release' -and -not (Test-Path $AppSo)) {
+  throw "Incomplete Release bundle (missing data\app.so). Check CMAKE_INSTALL_PREFIX vs $BuildDir"
+}
 
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
